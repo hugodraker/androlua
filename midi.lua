@@ -19,6 +19,9 @@ local Button              = luajava.bindClass("android.widget.Button")
 local R_layout            = luajava.bindClass("android.R$layout")
 local ArrayList           = luajava.bindClass("java.util.ArrayList")
 local LinkedBlockingQueue = luajava.bindClass("java.util.concurrent.LinkedBlockingQueue")
+local AudioTrack          = luajava.bindClass("android.media.AudioTrack")
+local AudioFormat         = luajava.bindClass("android.media.AudioFormat")
+local AudioManager        = luajava.bindClass("android.media.AudioManager")
 
 -- ============================================================================
 -- 23 Tunes Defined as { midiNoteNumber, durationMs } (note = 0 means rest)
@@ -244,8 +247,100 @@ local function formatTuneDetails(tune)
 end
 
 -- ============================================================================
--- Pure-Lua 16-bit Mono PCM WAV Synthesizer (22050 Hz, warm harmonic tone)
+-- Direct Real-Time AudioTrack Player (No WAV file required)
 -- ============================================================================
+local activeTrack = nil
+
+local function stopPlayback()
+    if activeTrack then
+        pcall(function()
+            activeTrack:stop()
+            activeTrack:release()
+        end)
+        activeTrack = nil
+    end
+end
+
+local function playTuneDirectly(tune, tempoScale)
+    stopPlayback()
+
+    local sampleRate = 22050
+    local twoPi = 2.0 * math.pi
+    local sin = math.sin
+    local floor = math.floor
+    local schar = string.char
+
+    local totalSamples = 0
+    for idx = 1, #tune.notes do
+        local durSec = (tune.notes[idx][2] / 1000.0) / tempoScale
+        totalSamples = totalSamples + math.max(1, floor(sampleRate * durSec))
+    end
+
+    local dataBytes = totalSamples * 2
+    local buf = {}
+    local bIdx = 1
+
+    for idx = 1, #tune.notes do
+        local midiNote = tune.notes[idx][1]
+        local durSec = (tune.notes[idx][2] / 1000.0) / tempoScale
+        local numSamples = math.max(1, floor(sampleRate * durSec))
+        local freq = midiToFreq(midiNote)
+
+        local attackSamples = math.min(floor(sampleRate * 0.015), floor(numSamples * 0.2))
+        local releaseSamples = math.min(floor(sampleRate * 0.045), floor(numSamples * 0.35))
+
+        if freq <= 0.0 then
+            for s = 0, numSamples - 1 do
+                buf[bIdx] = schar(0, 0)
+                bIdx = bIdx + 1
+            end
+        else
+            local w1 = twoPi * freq / sampleRate
+            local w2 = 2.0 * w1
+            local w3 = 3.0 * w1
+
+            for s = 0, numSamples - 1 do
+                local env = 1.0
+                if s < attackSamples and attackSamples > 0 then
+                    env = s / attackSamples
+                elseif s > (numSamples - releaseSamples) and releaseSamples > 0 then
+                    env = (numSamples - s) / releaseSamples
+                end
+
+                local wave = 0.72 * sin(w1 * s) + 0.20 * sin(w2 * s) + 0.08 * sin(w3 * s)
+                local pcm = floor(wave * env * 22000)
+                if pcm < 0 then pcm = pcm + 65536 end
+
+                buf[bIdx] = schar(pcm % 256, floor(pcm / 256) % 256)
+                bIdx = bIdx + 1
+            end
+        end
+    end
+
+    local pcmData = table.concat(buf)
+
+    local minBufferSize = AudioTrack.getMinBufferSize(
+        sampleRate,
+        AudioFormat.CHANNEL_OUT_MONO,
+        AudioFormat.ENCODING_PCM_16BIT
+    )
+    
+    activeTrack = luajava.new(
+        AudioTrack,
+        AudioManager.STREAM_MUSIC,
+        sampleRate,
+        AudioFormat.CHANNEL_OUT_MONO,
+        AudioFormat.ENCODING_PCM_16BIT,
+        math.max(dataBytes, minBufferSize),
+        AudioTrack.MODE_STATIC
+    )
+
+    local jBytes = java.lang.String(pcmData):getBytes("ISO-8859-1")
+    activeTrack:write(jBytes, 0, jBytes.length)
+    activeTrack:play()
+end
+
+-- WAV Export helper for file saving
 local function u16le(v)
     v = math.floor(v) % 65536
     return string.char(v % 256, math.floor(v / 256) % 256)
@@ -292,7 +387,6 @@ local function renderTuneToWav(tune, tempoScale, outPath)
             local w3 = 3.0 * w1
 
             for s = 0, numSamples - 1 do
-                -- Smooth attack/decay envelope to eliminate clicks
                 local env = 1.0
                 if s < attackSamples and attackSamples > 0 then
                     env = s / attackSamples
@@ -300,7 +394,6 @@ local function renderTuneToWav(tune, tempoScale, outPath)
                     env = (numSamples - s) / releaseSamples
                 end
 
-                -- Fundamental + 2nd & 3rd harmonics for warm synth/bell timbre
                 local wave = 0.72 * sin(w1 * s) + 0.20 * sin(w2 * s) + 0.08 * sin(w3 * s)
                 local pcm = floor(wave * env * 22000)
                 if pcm < 0 then pcm = pcm + 65536 end
@@ -440,12 +533,17 @@ ACTIVITY:runOnUiThread(luajava.createProxy("java.lang.Runnable", {
 }))
 
 local function getSelection()
-    local res = {}
+    local res = { tuneIdx = 1, tempoIdx = 1 }
+    if not ui.spTune or not ui.spTempo then
+        return TUNES[1], TEMPOS[1]
+    end
     local latch = luajava.new(java.util.concurrent.CountDownLatch, 1)
     ACTIVITY:runOnUiThread(luajava.createProxy("java.lang.Runnable", {
         run = function()
-            res.tuneIdx  = ui.spTune:getSelectedItemPosition() + 1
-            res.tempoIdx = ui.spTempo:getSelectedItemPosition() + 1
+            if ui.spTune and ui.spTempo then
+                res.tuneIdx  = ui.spTune:getSelectedItemPosition() + 1
+                res.tempoIdx = ui.spTempo:getSelectedItemPosition() + 1
+            end
             latch:countDown()
         end
     }))
@@ -453,29 +551,19 @@ local function getSelection()
     return TUNES[res.tuneIdx] or TUNES[1], TEMPOS[res.tempoIdx] or TEMPOS[1]
 end
 
-local outDir = sdcard_dir() .. "/androlua"
-mkdirs(outDir)
-local cacheWav = outDir .. "/androlua_midi_preview.wav"
-
 while true do
     local cmd = tostring(eventQueue:take())
     if cmd == "CLOSED" then
-        stop_sound()
+        stopPlayback()
         break
     elseif cmd == "STOP" then
-        stop_sound()
+        stopPlayback()
     elseif cmd == "PLAY" then
         local tune, tempo = getSelection()
-        log("Synthesizing & playing: " .. tune.name .. " @ " .. tempo.label)
-        if renderTuneToWav(tune, tempo.scale, cacheWav) then
-            local ok = play_sound(cacheWav, false)
-            if not ok then
-                log("play_sound failed for: " .. cacheWav)
-                toast("Audio playback failed (check Media volume)", true)
-            end
-        else
-            toast("Failed to synthesize audio", true)
-        end
+        log("Playing directly: " .. tune.name .. " @ " .. tempo.label)
+        pcall(function()
+            playTuneDirectly(tune, tempo.scale)
+        end)
     elseif cmd == "EXPORT" then
         local tune, tempo = getSelection()
         local outDir = sdcard_dir() .. "/androlua"

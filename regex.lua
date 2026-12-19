@@ -97,7 +97,7 @@ end
 out("=== 1. FULL REGEX MATCHING (ALTERNATION & QUANTIFIERS) ===")
 -- Matches Canadian postal codes (A1A 1A1) OR US ZIP+4 codes (12345 or 12345-6789)
 local postalRegex = "(?i)\\b([A-Z]\\d[A-Z][ -]?\\d[A-Z]\\d|\\d{5}(?:-\\d{4})?)\\b"
-local addressText = "Ship from Mississauga ON L5B 2C9 to New York NY 10001-1234 or Toronto M5V3L9."
+local addressText = "Ship from ON L5J 2J9 to New York NY 10001-1234 or Toronto M5V3L9."
 
 local allCodes = regex_find_all(addressText, postalRegex)
 out("Found " .. #allCodes .. " postal/ZIP codes:")
