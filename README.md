@@ -2,7 +2,6 @@
 
 > A Lua scripting environment for Android with a built-in IDE and socket networking support (`hugodraker/androlua`).
 
-> **Note:** This `README.md` was generated without direct access to the repository's source tree or commit history. Please verify project-specific paths, build commands, Lua/LuaJava versions, and license details before publishing.
 
 ## Overview
 
@@ -18,36 +17,13 @@
 
 * **Rapid Prototyping:** Test changes immediately on-device without a traditional Gradle/Java rebuild cycle (if applicable).
 
-* **Project Packaging:** APK export support (if implemented in this fork).
 
 ## Requirements
 
-* **Android SDK** & **Android NDK** (for building native Lua/LuaJava libraries from source)
-
-* **JDK** and **Gradle** (or your IDE's Android build toolchain)
-
-* **Git**
+* **Android 1.6 and higher**
 
 ## Getting Started
 
-### Clone the Repository
-
-```bash
-git clone https://github.com/hugodraker/androlua.git
-cd androlua
-```
-
-### Building
-
-Update the commands below to match the repository's actual layout (e.g., Gradle multi-module project vs. `ndk-build` / `CMake`):
-
-```bash
-# Example: Gradle build
-./gradlew assembleDebug
-
-# Example: Native library build (if applicable)
-# ndk-build
-```
 
 ## Usage
 
